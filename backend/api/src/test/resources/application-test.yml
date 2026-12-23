@@ -7,3 +7,7 @@ wakalrm:
   jwt:
     secret: wakalrm-test-jwt-secret-key-at-least-32-bytes-long-123456
     expiration-seconds: 3600
+  realtime:
+    redis-enabled: false
+  demo:
+    enabled: true

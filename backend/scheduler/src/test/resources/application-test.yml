@@ -1,0 +1,11 @@
+spring:
+  flyway:
+    enabled: true
+    locations: filesystem:../api/src/main/resources/db/migration
+    baseline-on-migrate: false
+
+wakalrm:
+  scheduler:
+    enabled: false
+    poll-interval-ms: 1000
+    batch-size: 50

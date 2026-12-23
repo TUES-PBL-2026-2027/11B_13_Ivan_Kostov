@@ -17,6 +17,12 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
 
+wakalrm:
+  scheduler:
+    enabled: ${SCHEDULER_ENABLED:true}
+    poll-interval-ms: ${SCHEDULER_POLL_INTERVAL_MS:1000}
+    batch-size: ${SCHEDULER_BATCH_SIZE:50}
+
 management:
   endpoints:
     web:
