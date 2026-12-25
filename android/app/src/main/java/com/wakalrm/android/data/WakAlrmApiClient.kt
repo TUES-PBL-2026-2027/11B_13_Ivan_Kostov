@@ -127,6 +127,55 @@ class WakAlrmApiClient(
         return executeJson("POST", "$baseUrl/api/demo/trigger-now/$alarmId$query", token, "")
     }
 
+    suspend fun createSound(
+        baseUrl: String,
+        token: String,
+        request: CreateSoundRequest
+    ): CreateSoundResponse =
+        executeJson("POST", "$baseUrl/api/sounds", token, json.encodeToString(request))
+
+    suspend fun listSounds(baseUrl: String, token: String): List<SoundResponse> =
+        executeJson("GET", "$baseUrl/api/sounds", token, null)
+
+    suspend fun deleteSound(baseUrl: String, token: String, soundId: String) {
+        executeNoContent("DELETE", "$baseUrl/api/sounds/$soundId", token)
+    }
+
+    suspend fun uploadAudioToPresignedUrl(
+        uploadUrl: String,
+        contentType: String,
+        audioBytes: ByteArray
+    ) = withContext(Dispatchers.IO) {
+        val mediaType = contentType.toMediaType()
+        val request = Request.Builder()
+            .url(uploadUrl)
+            .header("Content-Type", contentType)
+            .put(audioBytes.toRequestBody(mediaType))
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val rawBody = response.body.string()
+                throw ApiException(
+                    response.code,
+                    "Failed to upload audio to storage (HTTP ${response.code}): ${rawBody.take(160)}"
+                )
+            }
+        }
+    }
+
+    suspend fun sendAudioNudge(
+        baseUrl: String,
+        token: String,
+        instanceId: String,
+        soundId: String
+    ): SendAudioNudgeResponse =
+        executeJson(
+            "POST",
+            "$baseUrl/api/instances/$instanceId/nudge",
+            token,
+            json.encodeToString(SendAudioNudgeRequest(soundId))
+        )
+
     private suspend inline fun <reified T> executeJson(
         method: String,
         url: String,

@@ -1,5 +1,6 @@
 package com.wakalrm.android.alarm
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -23,26 +24,29 @@ object AlarmNotifications {
             "WakAlrm Alarms",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Full-screen wake-up alarm notifications"
+            description = "Full-screen wake-up alarm and custom audio nudge notifications"
             enableVibration(true)
             setBypassDnd(true)
         }
         manager.createNotificationChannel(channel)
     }
 
-    fun showFullScreenAlarmNotification(
+    fun buildForegroundAlarmNotification(
         context: Context,
-        alarmId: String,
+        alarmId: String?,
         instanceId: String?,
-        label: String
-    ) {
+        label: String,
+        subtitle: String = "Alarm active — tap to start solving your wake-up puzzle!"
+    ): Notification {
         ensureChannel(context)
 
         val fullScreenIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_ALARM_ID, alarmId)
+            if (alarmId != null) {
+                putExtra(EXTRA_ALARM_ID, alarmId)
+            }
             if (instanceId != null) {
                 putExtra(EXTRA_INSTANCE_ID, instanceId)
             }
@@ -51,23 +55,43 @@ object AlarmNotifications {
 
         val pendingIntent = PendingIntent.getActivity(
             context,
-            alarmId.hashCode(),
+            (alarmId ?: label).hashCode(),
             fullScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("WakAlrm: $label")
-            .setContentText("Tap to start solving your wake-up puzzle!")
+            .setContentText(subtitle)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setAutoCancel(true)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setFullScreenIntent(pendingIntent, true)
             .setContentIntent(pendingIntent)
             .build()
+    }
 
+    fun showFullScreenAlarmNotification(
+        context: Context,
+        alarmId: String,
+        instanceId: String?,
+        label: String
+    ) {
+        val notification = buildForegroundAlarmNotification(context, alarmId, instanceId, label)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID, notification)
+    }
+
+    fun updateNotificationText(
+        context: Context,
+        alarmId: String?,
+        instanceId: String?,
+        label: String,
+        subtitle: String
+    ) {
+        val notification = buildForegroundAlarmNotification(context, alarmId, instanceId, label, subtitle)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIFICATION_ID, notification)
     }

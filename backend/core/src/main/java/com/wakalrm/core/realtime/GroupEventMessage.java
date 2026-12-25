@@ -24,7 +24,8 @@ public record GroupEventMessage(
         Instant oversleepStartedAt,
         Instant lastActivityAt,
         Instant wokenUpAt,
-        Instant occurredAt
+        Instant occurredAt,
+        AudioNudgePayload nudge
 ) {
 
     public GroupEventMessage {
@@ -37,5 +38,38 @@ public record GroupEventMessage(
         Objects.requireNonNull(status, "status must not be null");
         Objects.requireNonNull(scheduledFor, "scheduledFor must not be null");
         Objects.requireNonNull(occurredAt, "occurredAt must not be null");
+    }
+
+    public GroupEventMessage(
+            GroupEventType eventType,
+            UUID groupId,
+            UUID alarmInstanceId,
+            UUID alarmId,
+            UUID userId,
+            String username,
+            AlarmStatus status,
+            Instant scheduledFor,
+            Instant ringStartedAt,
+            Instant oversleepStartedAt,
+            Instant lastActivityAt,
+            Instant wokenUpAt,
+            Instant occurredAt
+    ) {
+        this(
+                eventType,
+                groupId,
+                alarmInstanceId,
+                alarmId,
+                userId,
+                username,
+                status,
+                scheduledFor,
+                ringStartedAt,
+                oversleepStartedAt,
+                lastActivityAt,
+                wokenUpAt,
+                occurredAt,
+                null
+        );
     }
 }

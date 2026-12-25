@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AlarmOn
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Warning
@@ -149,6 +150,28 @@ fun RingingPuzzleScreen(
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
+
+        if (!activeAlarm.incomingNudgeBanner.isNullOrBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = WakAlrmColors.Primary.copy(alpha = 0.22f)),
+                border = BorderStroke(1.5.dp, WakAlrmColors.Primary),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Campaign, contentDescription = null, tint = WakAlrmColors.Primary)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = activeAlarm.incomingNudgeBanner,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
 
         if (!activeAlarm.timedOutNotice.isNullOrBlank()) {
             Card(

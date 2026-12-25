@@ -1,6 +1,8 @@
 package com.wakalrm.android.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
@@ -39,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,11 +52,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.wakalrm.android.data.AlarmStatus
 import com.wakalrm.android.data.DemoTimersResponse
 import com.wakalrm.android.data.GroupBoardEntry
 import com.wakalrm.android.data.GroupBoardResponse
 import com.wakalrm.android.data.GroupSummary
 import com.wakalrm.android.data.SocketConnectionState
+import com.wakalrm.android.data.SoundResponse
 import com.wakalrm.android.ui.ActiveAlarmUiState
 import com.wakalrm.android.ui.theme.WakAlrmColors
 import com.wakalrm.android.ui.theme.displayLabel
@@ -66,17 +73,22 @@ fun GroupsBoardScreen(
     groups: List<GroupSummary>,
     selectedGroupId: String?,
     board: GroupBoardResponse?,
+    sounds: List<SoundResponse>,
     demoTimers: DemoTimersResponse?,
     socketState: SocketConnectionState,
     activeAlarm: ActiveAlarmUiState?,
+    recentNudgeBanner: String?,
     onSelectGroup: (String) -> Unit,
     onCreateGroup: (String) -> Unit,
     onJoinGroup: (String) -> Unit,
     onToggleDemoTimers: (Boolean) -> Unit,
-    onOpenRingingScreen: () -> Unit
+    onOpenRingingScreen: () -> Unit,
+    onSendNudge: (GroupBoardEntry, SoundResponse) -> Unit,
+    onNavigateToSounds: () -> Unit
 ) {
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var showJoinDialog by rememberSaveable { mutableStateOf(false) }
+    var nudgeTargetEntry by remember { mutableStateOf<GroupBoardEntry?>(null) }
 
     Column(
         modifier = Modifier
@@ -251,6 +263,35 @@ fun GroupsBoardScreen(
                     SocketStatusBadge(socketState)
                 }
 
+                if (!recentNudgeBanner.isNullOrBlank()) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = WakAlrmColors.Primary.copy(alpha = 0.16f)
+                        ),
+                        border = BorderStroke(1.dp, WakAlrmColors.Primary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = null,
+                                tint = WakAlrmColors.Primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = recentNudgeBanner,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WakAlrmColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -258,12 +299,98 @@ fun GroupsBoardScreen(
                     items(board.entries, key = { "${it.userId}-${it.alarmId}" }) { entry ->
                         BoardMemberCard(
                             entry = entry,
-                            isCurrentUser = entry.userId == currentUserId
+                            isCurrentUser = entry.userId == currentUserId,
+                            onNudgeClick = { nudgeTargetEntry = entry }
                         )
                     }
                 }
             }
         }
+    }
+
+    val targetForNudge = nudgeTargetEntry
+    if (targetForNudge != null) {
+        AlertDialog(
+            onDismissRequest = { nudgeTargetEntry = null },
+            title = { Text("Nudge @${targetForNudge.username}") },
+            text = {
+                if (sounds.isEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "You haven't uploaded any custom audio clips yet.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Head to the Sounds tab to pick a file, record a voice clip, or add the built-in Airhorn sample.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WakAlrmColors.TextSecondary
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Choose a sound clip to blast on @${targetForNudge.username}'s phone:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WakAlrmColors.TextSecondary
+                        )
+                        sounds.forEach { sound ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = WakAlrmColors.Background),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        nudgeTargetEntry = null
+                                        onSendNudge(targetForNudge, sound)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sound.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${sound.durationSec}s · ${sound.mimeType}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = WakAlrmColors.TextSecondary
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Campaign,
+                                        contentDescription = "Blast clip",
+                                        tint = WakAlrmColors.StatusOversleeping
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (sounds.isEmpty()) {
+                    Button(
+                        onClick = {
+                            nudgeTargetEntry = null
+                            onNavigateToSounds()
+                        }
+                    ) {
+                        Text("Go to Sounds")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { nudgeTargetEntry = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showCreateDialog) {
@@ -354,48 +481,100 @@ private fun SocketStatusBadge(state: SocketConnectionState) {
 }
 
 @Composable
-private fun BoardMemberCard(entry: GroupBoardEntry, isCurrentUser: Boolean) {
+private fun BoardMemberCard(
+    entry: GroupBoardEntry,
+    isCurrentUser: Boolean,
+    onNudgeClick: () -> Unit
+) {
     val badgeColor = entry.status.statusColor()
+    val canAudioNudge = !isCurrentUser &&
+        entry.alarmInstanceId != null &&
+        (entry.status == AlarmStatus.OVERSLEEPING || entry.status == AlarmStatus.CRITICAL_OVERSLEEP)
+    val nudgeLockedPrankProof = !isCurrentUser &&
+        entry.alarmInstanceId != null &&
+        (entry.status == AlarmStatus.SCHEDULED || entry.status == AlarmStatus.RINGING)
+
     Card(
         colors = CardDefaults.cardColors(containerColor = WakAlrmColors.Surface),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isCurrentUser) "${entry.username} (You)" else entry.username,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                val subtitle = when {
-                    entry.wokenUpAt != null -> "Woke up at ${formatLocalTime(entry.wokenUpAt)}"
-                    entry.oversleepStartedAt != null -> "Oversleeping since ${formatLocalTime(entry.oversleepStartedAt)}"
-                    entry.scheduledFor != null -> "Alarm: ${formatLocalTime(entry.scheduledFor)}"
-                    else -> "No enabled alarm in this group"
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WakAlrmColors.TextSecondary
-                )
-            }
-            Surface(
-                color = badgeColor.copy(alpha = 0.2f),
-                shape = RoundedCornerShape(12.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = entry.status.displayLabel(),
-                    color = badgeColor,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isCurrentUser) "${entry.username} (You)" else entry.username,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val subtitle = when {
+                        entry.wokenUpAt != null -> "Woke up at ${formatLocalTime(entry.wokenUpAt)}"
+                        entry.oversleepStartedAt != null -> "Oversleeping since ${formatLocalTime(entry.oversleepStartedAt)}"
+                        entry.scheduledFor != null -> "Alarm: ${formatLocalTime(entry.scheduledFor)}"
+                        else -> "No enabled alarm in this group"
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WakAlrmColors.TextSecondary
+                    )
+                }
+                Surface(
+                    color = badgeColor.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = entry.status.displayLabel(),
+                        color = badgeColor,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (canAudioNudge) {
+                Button(
+                    onClick = onNudgeClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = WakAlrmColors.StatusOversleeping,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Campaign,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Nudge with Custom Audio", fontWeight = FontWeight.Bold)
+                }
+            } else if (nudgeLockedPrankProof) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = WakAlrmColors.TextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Audio nudge locked until oversleeping (prank protection)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WakAlrmColors.TextSecondary
+                    )
+                }
             }
         }
     }

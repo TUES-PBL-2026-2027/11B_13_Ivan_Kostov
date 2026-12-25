@@ -1,14 +1,19 @@
 package com.wakalrm.android.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.wakalrm.android.alarm.AlarmForegroundService
 import com.wakalrm.android.alarm.AlarmSoundController
+import com.wakalrm.android.alarm.AudioClipUtils
 import com.wakalrm.android.alarm.LocalAlarmScheduler
+import com.wakalrm.android.alarm.PreparedAudioClip
 import com.wakalrm.android.data.AlarmResponse
 import com.wakalrm.android.data.AlarmStatus
 import com.wakalrm.android.data.ChallengeType
 import com.wakalrm.android.data.CreateAlarmRequest
+import com.wakalrm.android.data.CreateSoundRequest
 import com.wakalrm.android.data.DemoTimersRequest
 import com.wakalrm.android.data.DemoTimersResponse
 import com.wakalrm.android.data.GroupBoardEntry
@@ -21,10 +26,10 @@ import com.wakalrm.android.data.ParsedChallengePayload
 import com.wakalrm.android.data.RegisterRequest
 import com.wakalrm.android.data.SessionStore
 import com.wakalrm.android.data.SocketConnectionState
-import com.wakalrm.android.data.StompWebSocketClient
+import com.wakalrm.android.data.SoundResponse
 import com.wakalrm.android.data.SubmitAnswerRequest
 import com.wakalrm.android.data.UpdateAlarmRequest
-import com.wakalrm.android.data.WakAlrmApiClient
+import com.wakalrm.android.data.WakAlrmRuntime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +38,8 @@ import kotlinx.coroutines.launch
 
 enum class MainTab {
     BOARD,
-    ALARMS
+    ALARMS,
+    SOUNDS
 }
 
 data class ActiveAlarmUiState(
@@ -49,7 +55,8 @@ data class ActiveAlarmUiState(
     val wokenUpAt: String? = null,
     val soundMuted: Boolean = false,
     val feedbackMessage: String? = null,
-    val timedOutNotice: String? = null
+    val timedOutNotice: String? = null,
+    val incomingNudgeBanner: String? = null
 )
 
 data class AppUiState(
@@ -60,12 +67,16 @@ data class AppUiState(
     val email: String? = null,
     val currentTab: MainTab = MainTab.BOARD,
     val isLoading: Boolean = false,
+    val isUploadingSound: Boolean = false,
+    val playingPreviewSoundId: String? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
+    val recentNudgeBanner: String? = null,
     val groups: List<GroupSummary> = emptyList(),
     val selectedGroupId: String? = null,
     val groupBoard: GroupBoardResponse? = null,
     val alarms: List<AlarmResponse> = emptyList(),
+    val sounds: List<SoundResponse> = emptyList(),
     val demoTimers: DemoTimersResponse? = null,
     val socketState: SocketConnectionState = SocketConnectionState.DISCONNECTED,
     val activeAlarm: ActiveAlarmUiState? = null,
@@ -74,11 +85,12 @@ data class AppUiState(
 
 class WakAlrmViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val sessionStore = SessionStore(application)
-    private val apiClient = WakAlrmApiClient()
-    private val alarmScheduler = LocalAlarmScheduler(application)
-    private val soundController = AlarmSoundController.getInstance(application)
-    private val stompClient = StompWebSocketClient(apiClient.okHttpClient, apiClient.json, viewModelScope)
+    private val appContext = application.applicationContext
+    private val sessionStore = SessionStore(appContext)
+    private val apiClient = WakAlrmRuntime.apiClient
+    private val stompClient = WakAlrmRuntime.stompClient
+    private val alarmScheduler = LocalAlarmScheduler(appContext)
+    private val soundController = AlarmSoundController.getInstance(appContext)
 
     private val _uiState = MutableStateFlow(
         AppUiState(
@@ -86,7 +98,8 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             isAuthenticated = sessionStore.hasSession(),
             userId = sessionStore.userId,
             username = sessionStore.username,
-            email = sessionStore.email
+            email = sessionStore.email,
+            selectedGroupId = sessionStore.selectedGroupId
         )
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -117,6 +130,9 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTab(tab: MainTab) {
         _uiState.update { it.copy(currentTab = tab, errorMessage = null) }
+        if (tab == MainTab.SOUNDS) {
+            refreshSounds()
+        }
     }
 
     fun clearMessages() {
@@ -199,6 +215,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun logout() {
+        AlarmForegroundService.stop(appContext)
         soundController.stopAll()
         stompClient.disconnect()
         sessionStore.clearAuth()
@@ -216,9 +233,10 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 val groups = apiClient.listGroups(baseUrl, token)
                 val alarms = apiClient.listAlarms(baseUrl, token)
+                val sounds = runCatching { apiClient.listSounds(baseUrl, token) }.getOrDefault(emptyList())
                 val timers = runCatching { apiClient.getDemoTimers(baseUrl, token) }.getOrNull()
 
-                val currentSelected = _uiState.value.selectedGroupId
+                val currentSelected = _uiState.value.selectedGroupId ?: sessionStore.selectedGroupId
                 val selectedGroupId = when {
                     currentSelected != null && groups.any { it.id == currentSelected } -> currentSelected
                     else -> groups.firstOrNull()?.id
@@ -231,29 +249,28 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
 
                 alarms.forEach { alarmScheduler.scheduleAlarm(it) }
 
-                Triple(groups, Pair(selectedGroupId, board), Pair(alarms, timers))
-            }.onSuccess { (groups, boardPair, alarmsPair) ->
-                val (selectedGroupId, board) = boardPair
-                val (alarms, timers) = alarmsPair
-
+                RefreshBundle(groups, selectedGroupId, board, alarms, sounds, timers)
+            }.onSuccess { bundle ->
+                sessionStore.selectedGroupId = bundle.selectedGroupId
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        groups = groups,
-                        selectedGroupId = selectedGroupId,
-                        groupBoard = board,
-                        alarms = alarms,
-                        demoTimers = timers
+                        groups = bundle.groups,
+                        selectedGroupId = bundle.selectedGroupId,
+                        groupBoard = bundle.board,
+                        alarms = bundle.alarms,
+                        sounds = bundle.sounds,
+                        demoTimers = bundle.timers
                     )
                 }
 
-                if (selectedGroupId != null) {
-                    stompClient.connect(baseUrl, token, selectedGroupId)
+                if (bundle.selectedGroupId != null) {
+                    stompClient.connect(baseUrl, token, bundle.selectedGroupId)
                 } else {
                     stompClient.disconnect()
                 }
 
-                syncActiveAlarmFromBoard(board, alarms)
+                syncActiveAlarmFromBoard(bundle.board, bundle.alarms)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = err.message ?: "Failed to load data")
@@ -262,9 +279,24 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun refreshSounds() {
+        val token = sessionStore.accessToken ?: return
+        val baseUrl = sessionStore.serverUrl
+        viewModelScope.launch {
+            runCatching {
+                apiClient.listSounds(baseUrl, token)
+            }.onSuccess { sounds ->
+                _uiState.update { it.copy(sounds = sounds) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = err.message ?: "Failed to load custom sounds") }
+            }
+        }
+    }
+
     fun selectGroup(groupId: String) {
         val token = sessionStore.accessToken ?: return
         val baseUrl = sessionStore.serverUrl
+        sessionStore.selectedGroupId = groupId
         _uiState.update { it.copy(selectedGroupId = groupId, errorMessage = null) }
         stompClient.connect(baseUrl, token, groupId)
 
@@ -288,6 +320,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 apiClient.createGroup(baseUrl, token, name.trim())
             }.onSuccess { created ->
+                sessionStore.selectedGroupId = created.id
                 _uiState.update {
                     it.copy(
                         selectedGroupId = created.id,
@@ -309,6 +342,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 apiClient.joinGroup(baseUrl, token, inviteCode.trim().uppercase())
             }.onSuccess { joined ->
+                sessionStore.selectedGroupId = joined.id
                 _uiState.update {
                     it.copy(
                         selectedGroupId = joined.id,
@@ -400,6 +434,131 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Custom Audio Sounds & Audio Nudges (Milestone 6)
+    // -------------------------------------------------------------------------
+
+    suspend fun prepareAudioClipFromUri(uri: Uri): Result<PreparedAudioClip> =
+        runCatching { AudioClipUtils.readFromUri(appContext, uri) }
+
+    fun uploadAudioClip(title: String, clip: PreparedAudioClip) {
+        val token = sessionStore.accessToken ?: return
+        val baseUrl = sessionStore.serverUrl
+        val finalTitle = title.trim().ifEmpty { clip.suggestedTitle }.take(80)
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploadingSound = true, errorMessage = null) }
+            runCatching {
+                val created = apiClient.createSound(
+                    baseUrl = baseUrl,
+                    token = token,
+                    request = CreateSoundRequest(
+                        title = finalTitle,
+                        mimeType = clip.mimeType,
+                        durationSec = clip.durationSec,
+                        fileSizeBytes = clip.bytes.size
+                    )
+                )
+                apiClient.uploadAudioToPresignedUrl(
+                    uploadUrl = created.uploadUrl,
+                    contentType = created.requiredContentType,
+                    audioBytes = clip.bytes
+                )
+                apiClient.listSounds(baseUrl, token)
+            }.onSuccess { updatedSounds ->
+                _uiState.update {
+                    it.copy(
+                        isUploadingSound = false,
+                        sounds = updatedSounds,
+                        infoMessage = "Uploaded '$finalTitle' (${clip.durationSec}s) to MinIO!"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isUploadingSound = false,
+                        errorMessage = err.message ?: "Audio upload failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun uploadBuiltInSampleClip(presetName: String = "Airhorn Blast") {
+        val sample = AudioClipUtils.generateSampleAlarmWav(presetName)
+        uploadAudioClip(presetName, sample)
+    }
+
+    fun deleteSound(sound: SoundResponse) {
+        val token = sessionStore.accessToken ?: return
+        val baseUrl = sessionStore.serverUrl
+        if (_uiState.value.playingPreviewSoundId == sound.id) {
+            soundController.stopPreview()
+            _uiState.update { it.copy(playingPreviewSoundId = null) }
+        }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.deleteSound(baseUrl, token, sound.id)
+                apiClient.listSounds(baseUrl, token)
+            }.onSuccess { updatedSounds ->
+                _uiState.update {
+                    it.copy(
+                        sounds = updatedSounds,
+                        infoMessage = "Deleted '${sound.title}'"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = err.message ?: "Failed to delete sound") }
+            }
+        }
+    }
+
+    fun togglePreviewSound(sound: SoundResponse) {
+        if (_uiState.value.playingPreviewSoundId == sound.id) {
+            soundController.stopPreview()
+            _uiState.update { it.copy(playingPreviewSoundId = null) }
+            return
+        }
+        _uiState.update { it.copy(playingPreviewSoundId = sound.id) }
+        soundController.previewSound(sound.playbackUrl) {
+            _uiState.update { state ->
+                if (state.playingPreviewSoundId == sound.id) {
+                    state.copy(playingPreviewSoundId = null)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun sendAudioNudge(target: GroupBoardEntry, sound: SoundResponse) {
+        val token = sessionStore.accessToken ?: return
+        val baseUrl = sessionStore.serverUrl
+        val instanceId = target.alarmInstanceId ?: return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null) }
+            runCatching {
+                apiClient.sendAudioNudge(baseUrl, token, instanceId, sound.id)
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        infoMessage = "Blasted '${res.soundTitle}' to @${res.targetUsername}! (${res.cooldownSeconds}s cooldown)",
+                        recentNudgeBanner = "You nudged @${res.targetUsername} with '${res.soundTitle}'"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.message ?: "Could not send audio nudge")
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Demo / Time-Warp & Puzzle Lifecycle
+    // -------------------------------------------------------------------------
+
     fun setDemoModeTimers(enableDemo: Boolean) {
         val token = sessionStore.accessToken ?: return
         val baseUrl = sessionStore.serverUrl
@@ -477,9 +636,15 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                 }
                 val isRinging = detail.status.isRingingOrOversleeping()
                 if (isRinging) {
-                    soundController.startRinging()
+                    AlarmForegroundService.startForAlarm(
+                        context = appContext,
+                        alarmId = detail.alarmId,
+                        instanceId = detail.id,
+                        label = label,
+                        groupId = detail.groupId
+                    )
                 } else {
-                    soundController.muteForSolving()
+                    AlarmForegroundService.muteForSolving(appContext, label)
                 }
                 _uiState.update {
                     it.copy(
@@ -526,6 +691,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
     fun closeRingingScreen() {
         val active = _uiState.value.activeAlarm
         if (active?.status == AlarmStatus.AWAKE) {
+            AlarmForegroundService.stop(appContext)
             soundController.stopAll()
             _uiState.update { it.copy(showRingingScreen = false, activeAlarm = null) }
             refreshAll()
@@ -539,8 +705,9 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
         val baseUrl = sessionStore.serverUrl
         val current = _uiState.value.activeAlarm ?: return
 
-        // Mute alarm sound immediately for responsive UX
+        // Mute alarm & any active audio nudge immediately for responsive UX
         soundController.muteForSolving()
+        AlarmForegroundService.muteForSolving(appContext, current.label)
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -624,6 +791,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                 apiClient.submitAnswer(baseUrl, token, current.instanceId, request)
             }.onSuccess { res ->
                 if (res.solved) {
+                    AlarmForegroundService.stop(appContext)
                     soundController.stopAll()
                     _uiState.update { state ->
                         state.copy(
@@ -633,7 +801,8 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                                 wokenUpAt = res.wokenUpAt,
                                 soundMuted = true,
                                 feedbackMessage = res.message,
-                                timedOutNotice = null
+                                timedOutNotice = null,
+                                incomingNudgeBanner = null
                             )
                         )
                     }
@@ -662,6 +831,12 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun handleRealtimeEvent(event: GroupEventMessage) {
+        val nudgeBanner = if (event.eventType == GroupEventType.AUDIO_NUDGE_SENT && event.nudge != null) {
+            "@${event.nudge.senderUsername} nudged @${event.username} with '${event.nudge.soundTitle}'"
+        } else {
+            null
+        }
+
         // 1. Live-update the Group Morning Status Board immediately
         _uiState.update { state ->
             val board = state.groupBoard
@@ -698,10 +873,13 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 board
             }
-            state.copy(groupBoard = updatedBoard)
+            state.copy(
+                groupBoard = updatedBoard,
+                recentNudgeBanner = nudgeBanner ?: state.recentNudgeBanner
+            )
         }
 
-        // 2. If this event belongs to the logged-in user, sync local ringing sound & full-screen UI
+        // 2. If this event belongs to the logged-in user, sync AlarmForegroundService, sound, & UI
         val currentUserId = _uiState.value.userId ?: return
         if (event.userId != currentUserId) return
 
@@ -712,6 +890,14 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
 
         when (event.eventType) {
             GroupEventType.ALARM_TRIGGERED -> {
+                AlarmForegroundService.startForAlarm(
+                    context = appContext,
+                    alarmId = event.alarmId,
+                    instanceId = event.alarmInstanceId,
+                    label = alarmLabel,
+                    groupId = event.groupId,
+                    subtitle = "Alarm ringing — tap to solve your wake-up puzzle!"
+                )
                 soundController.startRinging()
                 _uiState.update { state ->
                     state.copy(
@@ -729,6 +915,18 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             }
 
             GroupEventType.USER_OVERSLEPT, GroupEventType.USER_CRITICAL_OVERSLEEP -> {
+                AlarmForegroundService.startForAlarm(
+                    context = appContext,
+                    alarmId = event.alarmId,
+                    instanceId = event.alarmInstanceId,
+                    label = alarmLabel,
+                    groupId = event.groupId,
+                    subtitle = if (event.eventType == GroupEventType.USER_CRITICAL_OVERSLEEP) {
+                        "CRITICAL OVERSLEEP — wake up now!"
+                    } else {
+                        "OVERSLEEPING — friends can now audio-nudge you!"
+                    }
+                )
                 soundController.startRinging()
                 _uiState.update { state ->
                     val existing = state.activeAlarm
@@ -749,8 +947,40 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            GroupEventType.AUDIO_NUDGE_SENT -> {
+                val nudge = event.nudge ?: return
+                // Play custom audio clip immediately (deduplicated by nudgeId with AlarmForegroundService)
+                soundController.playNudgeClip(nudge.nudgeId, nudge.playbackUrl)
+                val notice = "@${nudge.senderUsername} blasted '${nudge.soundTitle}' (${nudge.durationSec}s)!"
+                _uiState.update { state ->
+                    val existing = state.activeAlarm
+                    state.copy(
+                        activeAlarm = (existing ?: ActiveAlarmUiState(
+                            instanceId = event.alarmInstanceId,
+                            alarmId = event.alarmId,
+                            label = alarmLabel,
+                            status = event.status,
+                            idleTimeoutSeconds = state.demoTimers?.idleTimeoutSeconds ?: 120
+                        )).copy(
+                            instanceId = event.alarmInstanceId,
+                            status = event.status,
+                            soundMuted = false,
+                            incomingNudgeBanner = notice
+                        ),
+                        showRingingScreen = true
+                    )
+                }
+            }
+
             GroupEventType.CHALLENGE_TIMED_OUT -> {
-                // Idle trap fired on backend! Restart alarm sound and clear the expired puzzle
+                AlarmForegroundService.startForAlarm(
+                    context = appContext,
+                    alarmId = event.alarmId,
+                    instanceId = event.alarmInstanceId,
+                    label = alarmLabel,
+                    groupId = event.groupId,
+                    subtitle = "Idle timeout reached — alarm ringing again!"
+                )
                 soundController.startRinging()
                 _uiState.update { state ->
                     val existing = state.activeAlarm
@@ -777,6 +1007,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             }
 
             GroupEventType.SOLVING_STARTED -> {
+                AlarmForegroundService.muteForSolving(appContext, alarmLabel)
                 soundController.muteForSolving()
                 _uiState.update { state ->
                     val existing = state.activeAlarm
@@ -794,6 +1025,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             }
 
             GroupEventType.USER_WOKE_UP -> {
+                AlarmForegroundService.stop(appContext)
                 soundController.stopAll()
                 _uiState.update { state ->
                     val existing = state.activeAlarm
@@ -803,7 +1035,8 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                                 status = AlarmStatus.AWAKE,
                                 wokenUpAt = event.wokenUpAt,
                                 soundMuted = true,
-                                timedOutNotice = null
+                                timedOutNotice = null,
+                                incomingNudgeBanner = null
                             )
                         )
                     } else {
@@ -825,6 +1058,15 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             val label = alarms.firstOrNull { it.id == alarmId }?.label ?: "Wake Up Alarm"
             val existing = _uiState.value.activeAlarm
             if (existing == null || existing.instanceId != instanceId || existing.status != status) {
+                if (status.isRingingOrOversleeping()) {
+                    AlarmForegroundService.startForAlarm(
+                        context = appContext,
+                        alarmId = alarmId,
+                        instanceId = instanceId,
+                        label = label,
+                        groupId = board.groupId
+                    )
+                }
                 _uiState.update { state ->
                     state.copy(
                         activeAlarm = ActiveAlarmUiState(
@@ -877,7 +1119,15 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
-        soundController.stopAll()
-        stompClient.disconnect()
+        soundController.stopPreview()
     }
+
+    private data class RefreshBundle(
+        val groups: List<GroupSummary>,
+        val selectedGroupId: String?,
+        val board: GroupBoardResponse?,
+        val alarms: List<AlarmResponse>,
+        val sounds: List<SoundResponse>,
+        val timers: DemoTimersResponse?
+    )
 }

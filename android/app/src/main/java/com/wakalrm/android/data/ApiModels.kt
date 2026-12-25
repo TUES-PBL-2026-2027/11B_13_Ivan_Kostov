@@ -35,7 +35,8 @@ enum class GroupEventType {
     USER_CRITICAL_OVERSLEEP,
     SOLVING_STARTED,
     CHALLENGE_TIMED_OUT,
-    USER_WOKE_UP
+    USER_WOKE_UP,
+    AUDIO_NUDGE_SENT
 }
 
 @Serializable
@@ -256,6 +257,19 @@ data class AlarmInstanceDetailResponse(
 )
 
 @Serializable
+data class AudioNudgePayloadDto(
+    val nudgeId: String,
+    val senderUserId: String,
+    val senderUsername: String,
+    val soundId: String,
+    val soundTitle: String,
+    val mimeType: String,
+    val durationSec: Int,
+    val playbackUrl: String,
+    val playbackUrlExpiresAt: String
+)
+
+@Serializable
 data class GroupEventMessage(
     val eventType: GroupEventType,
     val groupId: String,
@@ -269,7 +283,67 @@ data class GroupEventMessage(
     val oversleepStartedAt: String? = null,
     val lastActivityAt: String? = null,
     val wokenUpAt: String? = null,
-    val occurredAt: String
+    val occurredAt: String,
+    val nudge: AudioNudgePayloadDto? = null
+)
+
+@Serializable
+data class CreateSoundRequest(
+    val title: String,
+    val mimeType: String,
+    val durationSec: Int,
+    val fileSizeBytes: Int
+)
+
+@Serializable
+data class CreateSoundResponse(
+    val id: String,
+    val ownerId: String,
+    val title: String,
+    val mimeType: String,
+    val durationSec: Int,
+    val fileSizeBytes: Int,
+    val createdAt: String,
+    val uploadUrl: String,
+    val uploadUrlExpiresAt: String,
+    val requiredContentType: String
+)
+
+@Serializable
+data class SoundResponse(
+    val id: String,
+    val ownerId: String,
+    val title: String,
+    val mimeType: String,
+    val durationSec: Int,
+    val fileSizeBytes: Int,
+    val createdAt: String,
+    val playbackUrl: String,
+    val playbackUrlExpiresAt: String
+)
+
+@Serializable
+data class SendAudioNudgeRequest(
+    val soundId: String
+)
+
+@Serializable
+data class SendAudioNudgeResponse(
+    val nudgeId: String,
+    val alarmInstanceId: String,
+    val groupId: String,
+    val targetUserId: String,
+    val targetUsername: String,
+    val senderUserId: String,
+    val senderUsername: String,
+    val soundId: String,
+    val soundTitle: String,
+    val mimeType: String,
+    val durationSec: Int,
+    val playbackUrl: String,
+    val playbackUrlExpiresAt: String,
+    val cooldownSeconds: Long,
+    val sentAt: String
 )
 
 @Serializable

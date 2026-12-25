@@ -3,6 +3,7 @@ package com.wakalrm.android
 import com.wakalrm.android.data.AlarmStatus
 import com.wakalrm.android.data.ApiException
 import com.wakalrm.android.data.ChallengeType
+import com.wakalrm.android.data.CreateSoundRequest
 import com.wakalrm.android.data.DemoTimersRequest
 import com.wakalrm.android.data.LoginRequest
 import com.wakalrm.android.data.ParsedChallengePayload
@@ -184,5 +185,95 @@ class WakAlrmApiClientTest {
         }
         assertEquals(409, caught?.statusCode)
         assertEquals("Alarm already has an active instance in progress", caught?.message)
+    }
+
+    @Test
+    fun soundsPresignedUploadAndAudioNudgeWithCooldownError() = runTest {
+        val baseUrl = server.url("").toString().trimEnd('/')
+        val uploadPath = "$baseUrl/minio-upload/clip.wav?sig=123"
+
+        // 1. POST /api/sounds returns presigned PUT URL
+        server.enqueue(
+            MockResponse(
+                code = 201,
+                body = """
+                    {
+                      "id": "snd-1",
+                      "ownerId": "u-2",
+                      "title": "Airhorn",
+                      "mimeType": "audio/wav",
+                      "durationSec": 2,
+                      "fileSizeBytes": 44,
+                      "createdAt": "2026-12-27T07:00:00Z",
+                      "uploadUrl": "$uploadPath",
+                      "uploadUrlExpiresAt": "2026-12-27T07:05:00Z",
+                      "requiredContentType": "audio/wav"
+                    }
+                """.trimIndent()
+            )
+        )
+        val created = client.createSound(
+            baseUrl,
+            "tok-bob",
+            CreateSoundRequest("Airhorn", "audio/wav", 2, 44)
+        )
+        assertEquals("snd-1", created.id)
+        assertEquals("audio/wav", created.requiredContentType)
+        server.takeRequest()
+
+        // 2. Direct PUT to presigned MinIO URL sends exact Content-Type without Authorization header
+        server.enqueue(MockResponse(code = 200))
+        val rawWav = "RIFFtestWAVE".toByteArray()
+        client.uploadAudioToPresignedUrl(created.uploadUrl, created.requiredContentType, rawWav)
+        val putReq = server.takeRequest()
+        assertEquals("PUT", putReq.method)
+        assertEquals("audio/wav", putReq.headers["Content-Type"])
+        assertEquals(null, putReq.headers["Authorization"])
+
+        // 3. POST /api/instances/{id}/nudge succeeds
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "nudgeId": "n-1",
+                      "alarmInstanceId": "inst-1",
+                      "groupId": "grp-1",
+                      "targetUserId": "u-1",
+                      "targetUsername": "alice",
+                      "senderUserId": "u-2",
+                      "senderUsername": "bob",
+                      "soundId": "snd-1",
+                      "soundTitle": "Airhorn",
+                      "mimeType": "audio/wav",
+                      "durationSec": 2,
+                      "playbackUrl": "$baseUrl/minio-play/clip.wav?sig=456",
+                      "playbackUrlExpiresAt": "2026-12-27T07:05:00Z",
+                      "cooldownSeconds": 30,
+                      "sentAt": "2026-12-27T07:01:05Z"
+                    }
+                """.trimIndent()
+            )
+        )
+        val nudgeRes = client.sendAudioNudge(baseUrl, "tok-bob", "inst-1", "snd-1")
+        assertEquals("alice", nudgeRes.targetUsername)
+        assertEquals(30L, nudgeRes.cooldownSeconds)
+        server.takeRequest()
+
+        // 4. Second nudge within cooldown returns 429 Too Many Requests with friendly message
+        server.enqueue(
+            MockResponse(
+                code = 429,
+                body = """{"status":429,"error":"Too Many Requests","message":"Nudge cooldown active. Please wait 28s before nudging again."}"""
+            )
+        )
+        var rateLimited: ApiException? = null
+        try {
+            client.sendAudioNudge(baseUrl, "tok-bob", "inst-1", "snd-1")
+        } catch (ex: ApiException) {
+            rateLimited = ex
+        }
+        assertEquals(429, rateLimited?.statusCode)
+        assertTrue(rateLimited?.message?.contains("cooldown", ignoreCase = true) == true)
     }
 }

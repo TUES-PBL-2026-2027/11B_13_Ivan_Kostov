@@ -1,7 +1,9 @@
 package com.wakalrm.api.common;
 
 import com.wakalrm.core.exception.DomainException;
+import com.wakalrm.core.exception.InvalidAudioException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -19,6 +21,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiErrorResponse> handleApiException(ApiException ex) {
         HttpStatus status = ex.getStatus();
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(status);
+        if (ex.getRetryAfterSeconds() != null) {
+            builder.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()));
+        }
+        return builder.body(ApiErrorResponse.of(status.value(), status.getReasonPhrase(), ex.getMessage()));
+    }
+
+    @ExceptionHandler(InvalidAudioException.class)
+    public ResponseEntity<ApiErrorResponse> handleInvalidAudio(InvalidAudioException ex) {
+        HttpStatus status = HttpStatus.BAD_REQUEST;
         return ResponseEntity.status(status)
                 .body(ApiErrorResponse.of(status.value(), status.getReasonPhrase(), ex.getMessage()));
     }

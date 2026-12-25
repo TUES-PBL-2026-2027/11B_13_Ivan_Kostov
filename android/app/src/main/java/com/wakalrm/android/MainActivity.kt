@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -46,6 +47,7 @@ import com.wakalrm.android.ui.screens.AlarmsScreen
 import com.wakalrm.android.ui.screens.AuthScreen
 import com.wakalrm.android.ui.screens.GroupsBoardScreen
 import com.wakalrm.android.ui.screens.RingingPuzzleScreen
+import com.wakalrm.android.ui.screens.SoundsScreen
 import com.wakalrm.android.ui.theme.WakAlrmColors
 import com.wakalrm.android.ui.theme.WakAlrmTheme
 
@@ -192,6 +194,12 @@ private fun WakAlrmRoot(viewModel: WakAlrmViewModel) {
                     icon = { Icon(Icons.Default.Alarm, contentDescription = "Alarms") },
                     label = { Text("Alarms") }
                 )
+                NavigationBarItem(
+                    selected = state.currentTab == MainTab.SOUNDS,
+                    onClick = { viewModel.selectTab(MainTab.SOUNDS) },
+                    icon = { Icon(Icons.Default.MusicNote, contentDescription = "Sounds") },
+                    label = { Text("Sounds") }
+                )
             }
         }
     ) { innerPadding ->
@@ -202,14 +210,18 @@ private fun WakAlrmRoot(viewModel: WakAlrmViewModel) {
                     groups = state.groups,
                     selectedGroupId = state.selectedGroupId,
                     board = state.groupBoard,
+                    sounds = state.sounds,
                     demoTimers = state.demoTimers,
                     socketState = state.socketState,
                     activeAlarm = state.activeAlarm,
+                    recentNudgeBanner = state.recentNudgeBanner,
                     onSelectGroup = viewModel::selectGroup,
                     onCreateGroup = viewModel::createGroup,
                     onJoinGroup = viewModel::joinGroup,
                     onToggleDemoTimers = viewModel::setDemoModeTimers,
-                    onOpenRingingScreen = viewModel::openRingingScreen
+                    onOpenRingingScreen = viewModel::openRingingScreen,
+                    onSendNudge = viewModel::sendAudioNudge,
+                    onNavigateToSounds = { viewModel.selectTab(MainTab.SOUNDS) }
                 )
 
                 MainTab.ALARMS -> AlarmsScreen(
@@ -220,6 +232,17 @@ private fun WakAlrmRoot(viewModel: WakAlrmViewModel) {
                     onToggleEnabled = viewModel::toggleAlarmEnabled,
                     onDeleteAlarm = viewModel::deleteAlarm,
                     onDemoTriggerNow = viewModel::triggerDemoAlarmNow
+                )
+
+                MainTab.SOUNDS -> SoundsScreen(
+                    sounds = state.sounds,
+                    isUploading = state.isUploadingSound,
+                    playingPreviewSoundId = state.playingPreviewSoundId,
+                    onPrepareUri = viewModel::prepareAudioClipFromUri,
+                    onUploadClip = viewModel::uploadAudioClip,
+                    onUploadSampleHorn = { viewModel.uploadBuiltInSampleClip("Airhorn Blast") },
+                    onTogglePreview = viewModel::togglePreviewSound,
+                    onDeleteSound = viewModel::deleteSound
                 )
             }
         }

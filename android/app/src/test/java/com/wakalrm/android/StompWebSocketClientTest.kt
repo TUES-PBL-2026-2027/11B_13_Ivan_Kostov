@@ -59,4 +59,25 @@ class StompWebSocketClientTest {
         assertEquals(AlarmStatus.OVERSLEEPING, event.status)
         assertEquals("alice", event.username)
     }
+
+    @Test
+    fun parsesAudioNudgeSentEventWithPresignedPlaybackUrl() {
+        val raw = """
+            MESSAGE
+            destination:/topic/groups/11111111-1111-1111-1111-111111111111
+            content-type:application/json
+
+            {"eventType":"AUDIO_NUDGE_SENT","groupId":"11111111-1111-1111-1111-111111111111","alarmInstanceId":"22222222-2222-2222-2222-222222222222","alarmId":"33333333-3333-3333-3333-333333333333","userId":"44444444-4444-4444-4444-444444444444","username":"alice","status":"OVERSLEEPING","scheduledFor":"2026-12-27T07:00:00Z","occurredAt":"2026-12-27T07:01:30Z","nudge":{"nudgeId":"55555555-5555-5555-5555-555555555555","senderUserId":"66666666-6666-6666-6666-666666666666","senderUsername":"bob","soundId":"77777777-7777-7777-7777-777777777777","soundTitle":"Airhorn Blast","mimeType":"audio/wav","durationSec":2,"playbackUrl":"http://localhost:9000/wakalrm-audio/sounds/clip.wav?X-Amz-Signature=abc","playbackUrlExpiresAt":"2026-12-27T07:06:30Z"}}
+        """.trimIndent() + "\u0000"
+
+        val frames = StompWebSocketClient.parseStompFrames(raw)
+        assertEquals(1, frames.size)
+
+        val event = json.decodeFromString<GroupEventMessage>(frames[0].body)
+        assertEquals(GroupEventType.AUDIO_NUDGE_SENT, event.eventType)
+        assertEquals("bob", event.nudge?.senderUsername)
+        assertEquals("Airhorn Blast", event.nudge?.soundTitle)
+        assertEquals(2, event.nudge?.durationSec)
+        assertTrue(event.nudge?.playbackUrl?.contains("X-Amz-Signature=abc") == true)
+    }
 }

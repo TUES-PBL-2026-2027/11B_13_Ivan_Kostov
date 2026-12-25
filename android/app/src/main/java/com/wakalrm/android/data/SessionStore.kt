@@ -36,6 +36,12 @@ class SessionStore(context: Context) {
             prefs.edit().putString(KEY_EMAIL, value).apply()
         }
 
+    var selectedGroupId: String?
+        get() = prefs.getString(KEY_SELECTED_GROUP_ID, null)
+        set(value) {
+            prefs.edit().putString(KEY_SELECTED_GROUP_ID, value).apply()
+        }
+
     fun saveAuth(auth: AuthResponse) {
         prefs.edit()
             .putString(KEY_ACCESS_TOKEN, auth.accessToken)
@@ -51,6 +57,7 @@ class SessionStore(context: Context) {
             .remove(KEY_USER_ID)
             .remove(KEY_USERNAME)
             .remove(KEY_EMAIL)
+            .remove(KEY_SELECTED_GROUP_ID)
             .apply()
     }
 
@@ -66,6 +73,7 @@ class SessionStore(context: Context) {
         private const val KEY_USER_ID = "user_id"
         private const val KEY_USERNAME = "username"
         private const val KEY_EMAIL = "email"
+        private const val KEY_SELECTED_GROUP_ID = "selected_group_id"
 
         fun normalizeServerUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

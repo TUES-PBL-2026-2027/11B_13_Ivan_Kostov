@@ -11,3 +11,13 @@ wakalrm:
     redis-enabled: false
   demo:
     enabled: true
+  minio:
+    endpoint: http://localhost:9000
+    public-endpoint: http://localhost:9000
+    access-key: wakalrm_minio
+    secret-key: wakalrm_minio_dev
+    bucket: wakalrm-audio
+    region: us-east-1
+    auto-create-bucket: false
+  nudge:
+    cooldown-seconds: 30

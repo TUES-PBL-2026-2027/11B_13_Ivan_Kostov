@@ -7,7 +7,8 @@ import com.wakalrm.android.MainActivity
 
 /**
  * Triggered by Android {@link android.app.AlarmManager} when a scheduled local alarm fires.
- * Starts alarm audio/vibration and brings the full-screen Ringing & Puzzle UI to the front.
+ * Starts {@link AlarmForegroundService} (holding the WebSocket + {@code USAGE_ALARM} MediaPlayer)
+ * and brings the full-screen Ringing & Puzzle UI to the front.
  */
 class AlarmReceiver : BroadcastReceiver() {
 
@@ -16,8 +17,12 @@ class AlarmReceiver : BroadcastReceiver() {
         val instanceId = intent.getStringExtra(AlarmNotifications.EXTRA_INSTANCE_ID)
         val label = intent.getStringExtra(AlarmNotifications.EXTRA_ALARM_LABEL) ?: "Wake Up"
 
-        AlarmSoundController.getInstance(context).startRinging()
-        AlarmNotifications.showFullScreenAlarmNotification(context, alarmId, instanceId, label)
+        AlarmForegroundService.startForAlarm(
+            context = context,
+            alarmId = alarmId,
+            instanceId = instanceId,
+            label = label
+        )
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or

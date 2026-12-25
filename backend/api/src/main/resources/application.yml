@@ -29,6 +29,18 @@ wakalrm:
     redis-enabled: ${REALTIME_REDIS_ENABLED:true}
   demo:
     enabled: ${DEMO_ENABLED:true}
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${MINIO_PUBLIC_ENDPOINT:${MINIO_ENDPOINT:http://localhost:9000}}
+    access-key: ${MINIO_ACCESS_KEY:wakalrm_minio}
+    secret-key: ${MINIO_SECRET_KEY:wakalrm_minio_dev}
+    bucket: ${MINIO_BUCKET:wakalrm-audio}
+    region: ${MINIO_REGION:us-east-1}
+    upload-url-expiry-seconds: ${MINIO_UPLOAD_URL_EXPIRY_SECONDS:300}
+    playback-url-expiry-seconds: ${MINIO_PLAYBACK_URL_EXPIRY_SECONDS:300}
+    auto-create-bucket: ${MINIO_AUTO_CREATE_BUCKET:true}
+  nudge:
+    cooldown-seconds: ${NUDGE_COOLDOWN_SECONDS:30}
 
 management:
   endpoints:
