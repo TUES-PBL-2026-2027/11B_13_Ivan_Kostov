@@ -3,6 +3,7 @@ package com.wakalrm.android
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -37,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +49,7 @@ import com.wakalrm.android.ui.WakAlrmViewModel
 import com.wakalrm.android.ui.screens.AlarmsScreen
 import com.wakalrm.android.ui.screens.AuthScreen
 import com.wakalrm.android.ui.screens.GroupsBoardScreen
+import com.wakalrm.android.ui.screens.ProfileScreen
 import com.wakalrm.android.ui.screens.RingingPuzzleScreen
 import com.wakalrm.android.ui.screens.SoundsScreen
 import com.wakalrm.android.ui.theme.WakAlrmColors
@@ -114,6 +118,16 @@ class MainActivity : ComponentActivity() {
 private fun WakAlrmRoot(viewModel: WakAlrmViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    LaunchedEffect(state.pendingDialUri) {
+        val dialUri = state.pendingDialUri
+        if (!dialUri.isNullOrBlank()) {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse(dialUri))
+            runCatching { context.startActivity(dialIntent) }
+            viewModel.consumePendingDialUri()
+        }
+    }
 
     LaunchedEffect(state.infoMessage, state.errorMessage) {
         val msg = state.errorMessage ?: state.infoMessage
@@ -200,6 +214,12 @@ private fun WakAlrmRoot(viewModel: WakAlrmViewModel) {
                     icon = { Icon(Icons.Default.MusicNote, contentDescription = "Sounds") },
                     label = { Text("Sounds") }
                 )
+                NavigationBarItem(
+                    selected = state.currentTab == MainTab.PROFILE,
+                    onClick = { viewModel.selectTab(MainTab.PROFILE) },
+                    icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
+                    label = { Text("Profile") }
+                )
             }
         }
     ) { innerPadding ->
@@ -221,6 +241,7 @@ private fun WakAlrmRoot(viewModel: WakAlrmViewModel) {
                     onToggleDemoTimers = viewModel::setDemoModeTimers,
                     onOpenRingingScreen = viewModel::openRingingScreen,
                     onSendNudge = viewModel::sendAudioNudge,
+                    onCallFriend = viewModel::requestEmergencyCall,
                     onNavigateToSounds = { viewModel.selectTab(MainTab.SOUNDS) }
                 )
 
@@ -243,6 +264,17 @@ private fun WakAlrmRoot(viewModel: WakAlrmViewModel) {
                     onUploadSampleHorn = { viewModel.uploadBuiltInSampleClip("Airhorn Blast") },
                     onTogglePreview = viewModel::togglePreviewSound,
                     onDeleteSound = viewModel::deleteSound
+                )
+
+                MainTab.PROFILE -> ProfileScreen(
+                    username = state.username,
+                    email = state.email,
+                    serverUrl = state.serverUrl,
+                    phoneNumber = state.phoneNumber,
+                    allowEmergencyCalls = state.allowEmergencyCalls,
+                    isSaving = state.isSavingProfile,
+                    onSaveProfile = viewModel::updateProfilePrivacy,
+                    onLogout = viewModel::logout
                 )
             }
         }

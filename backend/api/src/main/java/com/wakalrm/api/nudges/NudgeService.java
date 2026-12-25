@@ -17,12 +17,14 @@ import com.wakalrm.core.alarm.NudgeType;
 import com.wakalrm.core.port.AudioStoragePort;
 import com.wakalrm.core.port.PresignedUrl;
 import com.wakalrm.core.realtime.AudioNudgePayload;
+import com.wakalrm.core.realtime.CallEscalationPayload;
 import com.wakalrm.core.realtime.GroupEventMessage;
 import com.wakalrm.core.realtime.GroupEventType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -183,6 +185,95 @@ public class NudgeService {
             cooldownStore.release(alarmInstanceId, senderUserId);
             throw ex;
         }
+    }
+
+    @Transactional
+    public CallEscalationResponse requestEmergencyCall(UUID callerUserId, UUID alarmInstanceId) {
+        AlarmInstanceEntity instance = alarmInstanceRepository.findByIdForUpdate(alarmInstanceId)
+                .orElseThrow(() -> ApiException.notFound("Alarm instance not found"));
+        AlarmEntity alarm = alarmRepository.findById(instance.getAlarmId())
+                .orElseThrow(() -> ApiException.notFound("Alarm not found"));
+
+        if (!groupMemberRepository.existsByIdGroupIdAndIdUserId(alarm.getGroupId(), callerUserId)) {
+            throw ApiException.forbidden("You must be a member of the group to request an emergency call");
+        }
+
+        UserEntity targetUser = userRepository.findById(alarm.getUserId())
+                .orElseThrow(() -> ApiException.notFound("Target user not found"));
+        UserEntity callerUser = userRepository.findById(callerUserId)
+                .orElseThrow(() -> ApiException.notFound("Caller user not found"));
+
+        Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
+        boolean callerIsAwakeToday = alarmInstanceRepository.existsAwakeInGroupSince(
+                alarm.getGroupId(),
+                callerUserId,
+                now.minus(Duration.ofHours(18))
+        );
+        boolean targetHasPhone = targetUser.getPhoneNumber() != null && !targetUser.getPhoneNumber().isBlank();
+
+        // Pure-Java domain aggregate enforces: no self-call, CRITICAL_OVERSLEEP (>5 min),
+        // caller AWAKE today, and target opted-in with valid E.164 phone number.
+        AlarmInstanceDomain domain = AlarmInstanceDomain.rehydrate(
+                instance.getId(),
+                instance.getAlarmId(),
+                alarm.getGroupId(),
+                alarm.getUserId(),
+                instance.getScheduledFor(),
+                instance.getStatus(),
+                instance.getRingStartedAt(),
+                instance.getOversleepStartedAt(),
+                instance.getLastActivityAt(),
+                instance.getWokenUpAt()
+        );
+        domain.requestEmergencyCall(
+                callerUserId,
+                callerIsAwakeToday,
+                targetUser.isAllowEmergencyCalls(),
+                targetHasPhone,
+                now
+        );
+
+        NudgeEntity saved = nudgeRepository.save(new NudgeEntity(
+                instance.getId(),
+                callerUserId,
+                NudgeType.CALL,
+                null,
+                now
+        ));
+
+        // Broadcast privacy-safe notification (NEVER includes phoneNumber)
+        GroupEventMessage event = new GroupEventMessage(
+                GroupEventType.EMERGENCY_CALL_ESCALATED,
+                alarm.getGroupId(),
+                instance.getId(),
+                alarm.getId(),
+                targetUser.getId(),
+                targetUser.getUsername(),
+                instance.getStatus(),
+                instance.getScheduledFor(),
+                instance.getRingStartedAt(),
+                instance.getOversleepStartedAt(),
+                instance.getLastActivityAt(),
+                instance.getWokenUpAt(),
+                now,
+                null,
+                new CallEscalationPayload(saved.getId(), callerUser.getId(), callerUser.getUsername())
+        );
+        groupEventPublisher.publishAfterCommit(event);
+
+        String phoneNumber = targetUser.getPhoneNumber();
+        return new CallEscalationResponse(
+                saved.getId(),
+                instance.getId(),
+                alarm.getGroupId(),
+                targetUser.getId(),
+                targetUser.getUsername(),
+                callerUser.getId(),
+                callerUser.getUsername(),
+                phoneNumber,
+                "tel:" + phoneNumber,
+                saved.getSentAt()
+        );
     }
 
     @Transactional(readOnly = true)

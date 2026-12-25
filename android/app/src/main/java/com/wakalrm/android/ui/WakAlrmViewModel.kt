@@ -29,6 +29,8 @@ import com.wakalrm.android.data.SocketConnectionState
 import com.wakalrm.android.data.SoundResponse
 import com.wakalrm.android.data.SubmitAnswerRequest
 import com.wakalrm.android.data.UpdateAlarmRequest
+import com.wakalrm.android.data.UpdateProfileRequest
+import com.wakalrm.android.data.UserProfile
 import com.wakalrm.android.data.WakAlrmRuntime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +41,8 @@ import kotlinx.coroutines.launch
 enum class MainTab {
     BOARD,
     ALARMS,
-    SOUNDS
+    SOUNDS,
+    PROFILE
 }
 
 data class ActiveAlarmUiState(
@@ -65,10 +68,14 @@ data class AppUiState(
     val userId: String? = null,
     val username: String? = null,
     val email: String? = null,
+    val phoneNumber: String? = null,
+    val allowEmergencyCalls: Boolean = false,
     val currentTab: MainTab = MainTab.BOARD,
     val isLoading: Boolean = false,
     val isUploadingSound: Boolean = false,
+    val isSavingProfile: Boolean = false,
     val playingPreviewSoundId: String? = null,
+    val pendingDialUri: String? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val recentNudgeBanner: String? = null,
@@ -99,6 +106,8 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             userId = sessionStore.userId,
             username = sessionStore.username,
             email = sessionStore.email,
+            phoneNumber = sessionStore.phoneNumber,
+            allowEmergencyCalls = sessionStore.allowEmergencyCalls,
             selectedGroupId = sessionStore.selectedGroupId
         )
     )
@@ -156,6 +165,8 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                         userId = auth.user.id,
                         username = auth.user.username,
                         email = auth.user.email,
+                        phoneNumber = auth.user.phoneNumber,
+                        allowEmergencyCalls = auth.user.allowEmergencyCalls,
                         errorMessage = null
                     )
                 }
@@ -202,6 +213,8 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                         userId = auth.user.id,
                         username = auth.user.username,
                         email = auth.user.email,
+                        phoneNumber = auth.user.phoneNumber,
+                        allowEmergencyCalls = auth.user.allowEmergencyCalls,
                         errorMessage = null
                     )
                 }
@@ -235,6 +248,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                 val alarms = apiClient.listAlarms(baseUrl, token)
                 val sounds = runCatching { apiClient.listSounds(baseUrl, token) }.getOrDefault(emptyList())
                 val timers = runCatching { apiClient.getDemoTimers(baseUrl, token) }.getOrNull()
+                val profile = runCatching { apiClient.getMe(baseUrl, token) }.getOrNull()
 
                 val currentSelected = _uiState.value.selectedGroupId ?: sessionStore.selectedGroupId
                 val selectedGroupId = when {
@@ -249,9 +263,10 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
 
                 alarms.forEach { alarmScheduler.scheduleAlarm(it) }
 
-                RefreshBundle(groups, selectedGroupId, board, alarms, sounds, timers)
+                RefreshBundle(groups, selectedGroupId, board, alarms, sounds, timers, profile)
             }.onSuccess { bundle ->
                 sessionStore.selectedGroupId = bundle.selectedGroupId
+                bundle.profile?.let { sessionStore.saveProfile(it) }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -260,7 +275,9 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                         groupBoard = bundle.board,
                         alarms = bundle.alarms,
                         sounds = bundle.sounds,
-                        demoTimers = bundle.timers
+                        demoTimers = bundle.timers,
+                        phoneNumber = bundle.profile?.phoneNumber ?: it.phoneNumber,
+                        allowEmergencyCalls = bundle.profile?.allowEmergencyCalls ?: it.allowEmergencyCalls
                     )
                 }
 
@@ -556,6 +573,86 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // -------------------------------------------------------------------------
+    // Profile Privacy Settings & Emergency Call Escalation (Milestone 7)
+    // -------------------------------------------------------------------------
+
+    fun updateProfilePrivacy(phoneNumber: String?, allowEmergencyCalls: Boolean) {
+        val token = sessionStore.accessToken ?: return
+        val baseUrl = sessionStore.serverUrl
+        val cleanedPhone = phoneNumber?.trim()?.ifEmpty { null }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingProfile = true, errorMessage = null) }
+            runCatching {
+                apiClient.updateProfile(
+                    baseUrl = baseUrl,
+                    token = token,
+                    request = UpdateProfileRequest(
+                        phoneNumber = cleanedPhone ?: "",
+                        allowEmergencyCalls = allowEmergencyCalls
+                    )
+                )
+            }.onSuccess { updated ->
+                sessionStore.saveProfile(updated)
+                _uiState.update {
+                    it.copy(
+                        isSavingProfile = false,
+                        phoneNumber = updated.phoneNumber,
+                        allowEmergencyCalls = updated.allowEmergencyCalls,
+                        infoMessage = if (updated.allowEmergencyCalls) {
+                            "Emergency calls enabled (${updated.phoneNumber})"
+                        } else {
+                            "Emergency calls disabled (privacy protected)"
+                        }
+                    )
+                }
+                // Refresh board so allowEmergencyCalls flag reflects immediately
+                val groupId = _uiState.value.selectedGroupId
+                if (groupId != null) {
+                    runCatching { apiClient.getGroupBoard(baseUrl, token, groupId) }
+                        .onSuccess { board -> _uiState.update { it.copy(groupBoard = board) } }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingProfile = false,
+                        errorMessage = err.message ?: "Failed to update privacy settings"
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestEmergencyCall(target: GroupBoardEntry) {
+        val token = sessionStore.accessToken ?: return
+        val baseUrl = sessionStore.serverUrl
+        val instanceId = target.alarmInstanceId ?: return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null) }
+            runCatching {
+                apiClient.requestCallEscalation(baseUrl, token, instanceId)
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        pendingDialUri = res.dialUri,
+                        infoMessage = "Opening dialer for @${res.targetUsername} (CALL logged)",
+                        recentNudgeBanner = "You initiated an emergency call to @${res.targetUsername}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.message ?: "Emergency call request denied")
+                }
+            }
+        }
+    }
+
+    fun consumePendingDialUri() {
+        _uiState.update { it.copy(pendingDialUri = null) }
+    }
+
+    // -------------------------------------------------------------------------
     // Demo / Time-Warp & Puzzle Lifecycle
     // -------------------------------------------------------------------------
 
@@ -831,10 +928,12 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun handleRealtimeEvent(event: GroupEventMessage) {
-        val nudgeBanner = if (event.eventType == GroupEventType.AUDIO_NUDGE_SENT && event.nudge != null) {
-            "@${event.nudge.senderUsername} nudged @${event.username} with '${event.nudge.soundTitle}'"
-        } else {
-            null
+        val liveBanner = when {
+            event.eventType == GroupEventType.AUDIO_NUDGE_SENT && event.nudge != null ->
+                "@${event.nudge.senderUsername} nudged @${event.username} with '${event.nudge.soundTitle}'"
+            event.eventType == GroupEventType.EMERGENCY_CALL_ESCALATED && event.callEscalation != null ->
+                "@${event.callEscalation.callerUsername} escalated an emergency call to @${event.username}!"
+            else -> null
         }
 
         // 1. Live-update the Group Morning Status Board immediately
@@ -875,7 +974,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
             }
             state.copy(
                 groupBoard = updatedBoard,
-                recentNudgeBanner = nudgeBanner ?: state.recentNudgeBanner
+                recentNudgeBanner = liveBanner ?: state.recentNudgeBanner
             )
         }
 
@@ -1044,6 +1143,22 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
+
+            GroupEventType.EMERGENCY_CALL_ESCALATED -> {
+                val caller = event.callEscalation?.callerUsername ?: "A friend"
+                _uiState.update { state ->
+                    val existing = state.activeAlarm
+                    if (existing != null && existing.instanceId == event.alarmInstanceId) {
+                        state.copy(
+                            activeAlarm = existing.copy(
+                                incomingNudgeBanner = "Emergency call initiated by @$caller!"
+                            )
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
         }
     }
 
@@ -1128,6 +1243,7 @@ class WakAlrmViewModel(application: Application) : AndroidViewModel(application)
         val board: GroupBoardResponse?,
         val alarms: List<AlarmResponse>,
         val sounds: List<SoundResponse>,
-        val timers: DemoTimersResponse?
+        val timers: DemoTimersResponse?,
+        val profile: UserProfile?
     )
 }

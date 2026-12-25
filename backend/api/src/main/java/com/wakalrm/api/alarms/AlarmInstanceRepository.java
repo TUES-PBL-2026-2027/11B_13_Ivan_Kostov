@@ -28,4 +28,19 @@ public interface AlarmInstanceRepository extends JpaRepository<AlarmInstanceEnti
     boolean existsByAlarmIdAndStatusIn(UUID alarmId, Collection<AlarmStatus> statuses);
 
     void deleteAllByAlarmIdAndStatus(UUID alarmId, AlarmStatus status);
+
+    @Query("""
+            SELECT COUNT(ai) > 0
+            FROM AlarmInstanceEntity ai
+            JOIN AlarmEntity a ON a.id = ai.alarmId
+            WHERE a.groupId = :groupId
+              AND a.userId = :userId
+              AND ai.status = com.wakalrm.core.alarm.AlarmStatus.AWAKE
+              AND ai.wokenUpAt >= :since
+            """)
+    boolean existsAwakeInGroupSince(
+            @Param("groupId") UUID groupId,
+            @Param("userId") UUID userId,
+            @Param("since") Instant since
+    );
 }

@@ -38,6 +38,13 @@ class WakAlrmApiClient(
     suspend fun getMe(baseUrl: String, token: String): UserProfile =
         executeJson("GET", "$baseUrl/api/auth/me", token, null)
 
+    suspend fun updateProfile(
+        baseUrl: String,
+        token: String,
+        request: UpdateProfileRequest
+    ): UserProfile =
+        executeJson("PATCH", "$baseUrl/api/auth/me", token, json.encodeToString(request))
+
     suspend fun listGroups(baseUrl: String, token: String): List<GroupSummary> =
         executeJson("GET", "$baseUrl/api/groups", token, null)
 
@@ -175,6 +182,13 @@ class WakAlrmApiClient(
             token,
             json.encodeToString(SendAudioNudgeRequest(soundId))
         )
+
+    suspend fun requestCallEscalation(
+        baseUrl: String,
+        token: String,
+        instanceId: String
+    ): CallEscalationResponse =
+        executeJson("POST", "$baseUrl/api/instances/$instanceId/call-escalation", token, "")
 
     private suspend inline fun <reified T> executeJson(
         method: String,

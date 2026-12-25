@@ -8,6 +8,7 @@ import com.wakalrm.android.data.DemoTimersRequest
 import com.wakalrm.android.data.LoginRequest
 import com.wakalrm.android.data.ParsedChallengePayload
 import com.wakalrm.android.data.SubmitAnswerRequest
+import com.wakalrm.android.data.UpdateProfileRequest
 import com.wakalrm.android.data.WakAlrmApiClient
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
@@ -275,5 +276,78 @@ class WakAlrmApiClientTest {
         }
         assertEquals(429, rateLimited?.statusCode)
         assertTrue(rateLimited?.message?.contains("cooldown", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun profilePrivacyUpdateAndEmergencyCallEscalationFlow() = runTest {
+        val baseUrl = server.url("").toString().trimEnd('/')
+
+        // 1. PATCH /api/auth/me updates E.164 phone + opt-in
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "id": "u-1",
+                      "email": "alice@test.dev",
+                      "username": "alice",
+                      "phoneNumber": "+359888111222",
+                      "allowEmergencyCalls": true
+                    }
+                """.trimIndent()
+            )
+        )
+        val updated = client.updateProfile(
+            baseUrl,
+            "tok-alice",
+            UpdateProfileRequest(phoneNumber = "+359888111222", allowEmergencyCalls = true)
+        )
+        assertEquals("+359888111222", updated.phoneNumber)
+        assertTrue(updated.allowEmergencyCalls)
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals("/api/auth/me", patchReq.url.encodedPath)
+
+        // 2. Sleeping caller denied with 409 Conflict
+        server.enqueue(
+            MockResponse(
+                code = 409,
+                body = """{"status":409,"error":"Conflict","message":"Caller must already be AWAKE today to place an emergency call"}"""
+            )
+        )
+        var denied: ApiException? = null
+        try {
+            client.requestCallEscalation(baseUrl, "tok-bob", "inst-1")
+        } catch (ex: ApiException) {
+            denied = ex
+        }
+        assertEquals(409, denied?.statusCode)
+        assertTrue(denied?.message?.contains("AWAKE", ignoreCase = true) == true)
+        server.takeRequest()
+
+        // 3. Awake caller succeeds and receives phoneNumber + tel: dialUri
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "nudgeId": "n-call-1",
+                      "alarmInstanceId": "inst-1",
+                      "groupId": "grp-1",
+                      "targetUserId": "u-1",
+                      "targetUsername": "alice",
+                      "callerUserId": "u-2",
+                      "callerUsername": "bob",
+                      "phoneNumber": "+359888111222",
+                      "dialUri": "tel:+359888111222",
+                      "sentAt": "2026-12-28T07:06:00Z"
+                    }
+                """.trimIndent()
+            )
+        )
+        val callRes = client.requestCallEscalation(baseUrl, "tok-bob", "inst-1")
+        assertEquals("+359888111222", callRes.phoneNumber)
+        assertEquals("tel:+359888111222", callRes.dialUri)
+        assertEquals("bob", callRes.callerUsername)
     }
 }

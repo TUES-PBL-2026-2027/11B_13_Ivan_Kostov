@@ -202,6 +202,17 @@ class AlarmForegroundService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
+
+            GroupEventType.EMERGENCY_CALL_ESCALATED -> {
+                val caller = event.callEscalation?.callerUsername ?: "A friend"
+                AlarmNotifications.updateNotificationText(
+                    context = this,
+                    alarmId = activeAlarmId,
+                    instanceId = activeInstanceId,
+                    label = activeLabel,
+                    subtitle = "Emergency call initiated by @$caller!"
+                )
+            }
         }
     }
 

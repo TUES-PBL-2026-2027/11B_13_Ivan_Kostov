@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
@@ -84,6 +85,7 @@ fun GroupsBoardScreen(
     onToggleDemoTimers: (Boolean) -> Unit,
     onOpenRingingScreen: () -> Unit,
     onSendNudge: (GroupBoardEntry, SoundResponse) -> Unit,
+    onCallFriend: (GroupBoardEntry) -> Unit,
     onNavigateToSounds: () -> Unit
 ) {
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
@@ -292,6 +294,10 @@ fun GroupsBoardScreen(
                     }
                 }
 
+                val currentUserIsAwake = board.entries.any {
+                    it.userId == currentUserId && it.status == AlarmStatus.AWAKE
+                }
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -300,7 +306,9 @@ fun GroupsBoardScreen(
                         BoardMemberCard(
                             entry = entry,
                             isCurrentUser = entry.userId == currentUserId,
-                            onNudgeClick = { nudgeTargetEntry = entry }
+                            currentUserIsAwake = currentUserIsAwake,
+                            onNudgeClick = { nudgeTargetEntry = entry },
+                            onCallFriendClick = { onCallFriend(entry) }
                         )
                     }
                 }
@@ -484,12 +492,17 @@ private fun SocketStatusBadge(state: SocketConnectionState) {
 private fun BoardMemberCard(
     entry: GroupBoardEntry,
     isCurrentUser: Boolean,
-    onNudgeClick: () -> Unit
+    currentUserIsAwake: Boolean,
+    onNudgeClick: () -> Unit,
+    onCallFriendClick: () -> Unit
 ) {
     val badgeColor = entry.status.statusColor()
     val canAudioNudge = !isCurrentUser &&
         entry.alarmInstanceId != null &&
         (entry.status == AlarmStatus.OVERSLEEPING || entry.status == AlarmStatus.CRITICAL_OVERSLEEP)
+    val isCriticalOther = !isCurrentUser &&
+        entry.alarmInstanceId != null &&
+        entry.status == AlarmStatus.CRITICAL_OVERSLEEP
     val nudgeLockedPrankProof = !isCurrentUser &&
         entry.alarmInstanceId != null &&
         (entry.status == AlarmStatus.SCHEDULED || entry.status == AlarmStatus.RINGING)
@@ -557,6 +570,68 @@ private fun BoardMemberCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Nudge with Custom Audio", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (isCriticalOther) {
+                if (entry.allowEmergencyCalls) {
+                    Button(
+                        onClick = onCallFriendClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WakAlrmColors.StatusCritical,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Call,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Call Friend (>5m Emergency)", fontWeight = FontWeight.Bold)
+                    }
+                    if (!currentUserIsAwake) {
+                        Text(
+                            text = "Solve your own alarm to become AWAKE first (sleeping callers are denied by server).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WakAlrmColors.TextSecondary
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = WakAlrmColors.TextSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Emergency calls disabled by @${entry.username} (privacy opt-in)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WakAlrmColors.TextSecondary
+                        )
+                    }
+                }
+            } else if (!isCurrentUser && entry.status == AlarmStatus.OVERSLEEPING && entry.allowEmergencyCalls) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = WakAlrmColors.TextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Emergency phone call unlocks at >5m critical oversleep",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WakAlrmColors.TextSecondary
+                    )
                 }
             } else if (nudgeLockedPrankProof) {
                 Row(

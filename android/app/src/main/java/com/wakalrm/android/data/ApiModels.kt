@@ -36,7 +36,8 @@ enum class GroupEventType {
     SOLVING_STARTED,
     CHALLENGE_TIMED_OUT,
     USER_WOKE_UP,
-    AUDIO_NUDGE_SENT
+    AUDIO_NUDGE_SENT,
+    EMERGENCY_CALL_ESCALATED
 }
 
 @Serializable
@@ -270,6 +271,33 @@ data class AudioNudgePayloadDto(
 )
 
 @Serializable
+data class UpdateProfileRequest(
+    val phoneNumber: String? = null,
+    val allowEmergencyCalls: Boolean
+)
+
+@Serializable
+data class CallEscalationPayloadDto(
+    val nudgeId: String,
+    val callerUserId: String,
+    val callerUsername: String
+)
+
+@Serializable
+data class CallEscalationResponse(
+    val nudgeId: String,
+    val alarmInstanceId: String,
+    val groupId: String,
+    val targetUserId: String,
+    val targetUsername: String,
+    val callerUserId: String,
+    val callerUsername: String,
+    val phoneNumber: String,
+    val dialUri: String,
+    val sentAt: String
+)
+
+@Serializable
 data class GroupEventMessage(
     val eventType: GroupEventType,
     val groupId: String,
@@ -284,7 +312,8 @@ data class GroupEventMessage(
     val lastActivityAt: String? = null,
     val wokenUpAt: String? = null,
     val occurredAt: String,
-    val nudge: AudioNudgePayloadDto? = null
+    val nudge: AudioNudgePayloadDto? = null,
+    val callEscalation: CallEscalationPayloadDto? = null
 )
 
 @Serializable

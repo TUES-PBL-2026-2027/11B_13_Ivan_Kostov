@@ -32,6 +32,14 @@ public class NudgeController {
         return nudgeService.sendAudioNudge(currentUser.userId(), id, request.soundId());
     }
 
+    @PostMapping("/{id}/call-escalation")
+    public CallEscalationResponse requestCallEscalation(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @PathVariable UUID id
+    ) {
+        return nudgeService.requestEmergencyCall(currentUser.userId(), id);
+    }
+
     @GetMapping("/{id}/nudges")
     public List<NudgeHistoryResponse> listInstanceNudges(
             @AuthenticationPrincipal AuthenticatedUser currentUser,

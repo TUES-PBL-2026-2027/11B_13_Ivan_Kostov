@@ -25,7 +25,8 @@ public record GroupEventMessage(
         Instant lastActivityAt,
         Instant wokenUpAt,
         Instant occurredAt,
-        AudioNudgePayload nudge
+        AudioNudgePayload nudge,
+        CallEscalationPayload callEscalation
 ) {
 
     public GroupEventMessage {
@@ -69,6 +70,42 @@ public record GroupEventMessage(
                 lastActivityAt,
                 wokenUpAt,
                 occurredAt,
+                null,
+                null
+        );
+    }
+
+    public GroupEventMessage(
+            GroupEventType eventType,
+            UUID groupId,
+            UUID alarmInstanceId,
+            UUID alarmId,
+            UUID userId,
+            String username,
+            AlarmStatus status,
+            Instant scheduledFor,
+            Instant ringStartedAt,
+            Instant oversleepStartedAt,
+            Instant lastActivityAt,
+            Instant wokenUpAt,
+            Instant occurredAt,
+            AudioNudgePayload nudge
+    ) {
+        this(
+                eventType,
+                groupId,
+                alarmInstanceId,
+                alarmId,
+                userId,
+                username,
+                status,
+                scheduledFor,
+                ringStartedAt,
+                oversleepStartedAt,
+                lastActivityAt,
+                wokenUpAt,
+                occurredAt,
+                nudge,
                 null
         );
     }

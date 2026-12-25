@@ -88,6 +88,31 @@ public class AuthService {
         return UserProfileResponse.from(user);
     }
 
+    @Transactional
+    public UserProfileResponse updateProfile(UUID userId, UpdateProfileRequest request) {
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+
+        String effectivePhone = request.phoneNumber() != null
+                ? normalizePhone(request.phoneNumber())
+                : user.getPhoneNumber();
+        boolean effectiveAllowCalls = request.allowEmergencyCalls() != null
+                ? request.allowEmergencyCalls()
+                : user.isAllowEmergencyCalls();
+
+        if (effectivePhone != null && !E164_PHONE_PATTERN.matcher(effectivePhone).matches()) {
+            throw ApiException.badRequest("Phone number must follow E.164 format (e.g. +359888123456)");
+        }
+        if (effectiveAllowCalls && effectivePhone == null) {
+            throw ApiException.badRequest("Phone number is required when allowEmergencyCalls is enabled");
+        }
+
+        user.setPhoneNumber(effectivePhone);
+        user.setAllowEmergencyCalls(effectiveAllowCalls);
+        UserEntity saved = userRepository.save(user);
+        return UserProfileResponse.from(saved);
+    }
+
     private static String normalizePhone(String rawPhone) {
         if (rawPhone == null) {
             return null;
